@@ -48,38 +48,79 @@ def _connect_sqlite_readonly(path: str) -> sqlite3.Connection:
     """Open a local SQLite database without write, journal, or creation access."""
     uri = f"{Path(path).expanduser().resolve().as_uri()}?mode=ro"
     connection = sqlite3.connect(uri, uri=True)
-    if not policy.include_recently_deleted():
-        _hide_recently_deleted(connection)
+    _apply_visibility_filters(connection)
     connection.execute("PRAGMA query_only = ON")
     return connection
 
 
-def _hide_recently_deleted(connection: sqlite3.Connection) -> None:
-    """Make ``message`` exclude messages the user moved to Recently Deleted.
+# chat.is_filtered: 0 normal, 1 Unknown Senders, 2 junk/spam. Apple does not
+# document these; the values match what Messages.app shows for a junk thread.
+_JUNK_FILTER_VALUE = 2
 
-    Messages.app keeps those rows in ``chat.db`` (listed in
-    ``chat_recoverable_message_join``) for up to 30 days. A TEMP view named
-    ``message`` shadows the real table for every unqualified reference on this
-    connection, so each query and join sees only live messages without any
-    per-query change. Nothing is written to the database file. Databases
-    without the join table (macOS before 13, other databases) are left alone.
+
+def _apply_visibility_filters(connection: sqlite3.Connection) -> None:
+    """Hide Recently Deleted messages and junk conversations from every query.
+
+    Messages.app keeps deleted messages in ``chat.db`` for up to 30 days (listed
+    in ``chat_recoverable_message_join``) and marks spam threads with
+    ``chat.is_filtered = 2``. TEMP views named ``message`` and ``chat`` shadow
+    the real tables for every unqualified reference on this connection, so each
+    query and join sees only visible rows without any per-query change. Nothing
+    is written to the database file. Missing tables or columns (macOS before 13,
+    other databases) simply skip that rule. Spam is the likeliest carrier of
+    prompt injection, which is why junk is hidden by default.
     """
+    hide_deleted = not policy.include_recently_deleted()
+    hide_junk = not policy.include_junk()
+    if not (hide_deleted or hide_junk):
+        return
+
+    def columns(table: str) -> set[str]:
+        info = connection.execute(f"PRAGMA main.table_info({table})")
+        return {row[1] for row in info}
+
     tables = {
         row[0]
         for row in connection.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table' "
-            "AND name IN ('message', 'chat_recoverable_message_join')",
+            "SELECT name FROM sqlite_master WHERE type = 'table'",
         )
     }
-    if tables != {"message", "chat_recoverable_message_join"}:
+    if "message" not in tables:
         return
-    columns = {row[1] for row in connection.execute("PRAGMA main.table_info(message)")}
-    select = "*" if "ROWID" in columns else "ROWID AS ROWID, *"
-    connection.execute(
-        f"CREATE TEMP VIEW message AS SELECT {select} FROM main.message "
-        "WHERE ROWID NOT IN "
-        "(SELECT message_id FROM main.chat_recoverable_message_join)",
-    )
+
+    message_rules: list[str] = []
+    if hide_deleted and "chat_recoverable_message_join" in tables:
+        message_rules.append(
+            "ROWID NOT IN (SELECT message_id FROM main.chat_recoverable_message_join "
+            "WHERE message_id IS NOT NULL)",
+        )
+    junk_chats = ""
+    if (
+        hide_junk
+        and "chat" in tables
+        and "chat_message_join" in tables
+        and "is_filtered" in columns("chat")
+    ):
+        junk_chats = (
+            f"SELECT ROWID FROM main.chat WHERE is_filtered = {_JUNK_FILTER_VALUE}"
+        )
+        message_rules.append(
+            "ROWID NOT IN (SELECT message_id FROM main.chat_message_join "
+            f"WHERE message_id IS NOT NULL AND chat_id IN ({junk_chats}))",
+        )
+
+    if message_rules:
+        select = "*" if "ROWID" in columns("message") else "ROWID AS ROWID, *"
+        connection.execute(
+            f"CREATE TEMP VIEW message AS SELECT {select} FROM main.message "
+            "WHERE " + " AND ".join(message_rules),
+        )
+    if junk_chats:
+        select = "*" if "ROWID" in columns("chat") else "ROWID AS ROWID, *"
+        connection.execute(
+            f"CREATE TEMP VIEW chat AS SELECT {select} FROM main.chat "
+            f"WHERE COALESCE(is_filtered, 0) != {_JUNK_FILTER_VALUE}",
+        )
 
 
 def run_applescript(script: str, timeout: float = _APPLESCRIPT_TIMEOUT_SECONDS) -> str:

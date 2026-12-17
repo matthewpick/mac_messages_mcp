@@ -475,6 +475,9 @@ AppleScript into Messages.app. Model-facing payloads pass through
 - Messages you deleted in Messages.app (Recently Deleted) are hidden from all
   tools by default; set `MAC_MESSAGES_MCP_INCLUDE_RECENTLY_DELETED=1` to show
   them.
+- Conversations Messages has flagged as junk/spam are hidden from all tools by
+  default (Unknown Senders stay visible); set `MAC_MESSAGES_MCP_INCLUDE_JUNK=1`
+  to show them.
 - Outgoing attachments must live in `~/Downloads`, `~/Documents`, `~/Desktop`
   or `~/Pictures` (override with `MAC_MESSAGES_MCP_ATTACHMENT_DIRS`); hidden
   files and symlinks that escape those folders are refused.

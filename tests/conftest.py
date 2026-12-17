@@ -50,4 +50,6 @@ def _neutral_policy(monkeypatch):
     monkeypatch.setenv(policy.REQUIRE_CONFIRM_ENV, "0")
     monkeypatch.setenv(policy.MAX_SENDS_ENV, "0")
     monkeypatch.delenv(policy.READ_ONLY_ENV, raising=False)
+    monkeypatch.delenv(policy.INCLUDE_JUNK_ENV, raising=False)
+    monkeypatch.delenv(policy.INCLUDE_DELETED_ENV, raising=False)
     send_limiter.reset()

@@ -14,6 +14,10 @@ cannot loosen it.
     Off by default. Messages in Messages.app's Recently Deleted stay in
     ``chat.db`` for up to 30 days; they are hidden from every tool unless this
     is ``1``/``true``.
+``MAC_MESSAGES_MCP_INCLUDE_JUNK``
+    Off by default. Conversations Messages has flagged as junk/spam
+    (``chat.is_filtered = 2``) are hidden from every tool unless this is
+    ``1``/``true``. Unknown senders (``is_filtered = 1``) stay visible.
 ``MAC_MESSAGES_MCP_MAX_SENDS`` / ``MAC_MESSAGES_MCP_SEND_WINDOW_SECONDS``
     At most this many sends per sliding window (default 10 per 600 seconds).
     ``MAX_SENDS=0`` disables the limit.
@@ -29,6 +33,7 @@ from collections import deque
 READ_ONLY_ENV = "MAC_MESSAGES_MCP_READ_ONLY"
 REQUIRE_CONFIRM_ENV = "MAC_MESSAGES_MCP_REQUIRE_CONFIRM"
 INCLUDE_DELETED_ENV = "MAC_MESSAGES_MCP_INCLUDE_RECENTLY_DELETED"
+INCLUDE_JUNK_ENV = "MAC_MESSAGES_MCP_INCLUDE_JUNK"
 MAX_SENDS_ENV = "MAC_MESSAGES_MCP_MAX_SENDS"
 SEND_WINDOW_ENV = "MAC_MESSAGES_MCP_SEND_WINDOW_SECONDS"
 
@@ -68,6 +73,11 @@ def confirmation_required() -> bool:
 def include_recently_deleted() -> bool:
     """Whether Recently Deleted messages should be visible to the tools."""
     return _env_flag(INCLUDE_DELETED_ENV, default=False)
+
+
+def include_junk() -> bool:
+    """Whether conversations flagged as junk/spam should be visible."""
+    return _env_flag(INCLUDE_JUNK_ENV, default=False)
 
 
 class SendRateLimiter:
