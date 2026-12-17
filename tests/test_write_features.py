@@ -285,10 +285,12 @@ def test_send_tool_defaults_to_sending_without_asking():
 
 def test_schedule_list_and_cancel_round_trip():
     try:
-        created = tool_schedule_message(
-            recipient="+15551234567",
-            message="later",
-            send_at="2099-01-01T00:00:00+00:00",
+        created = asyncio.run(
+            tool_schedule_message(
+                recipient="+15551234567",
+                message="later",
+                send_at="2099-01-01T00:00:00+00:00",
+            ),
         )
         assert "Scheduled msg-" in created
         match = re.search(r"msg-\d+", created)
@@ -306,20 +308,24 @@ def test_schedule_list_and_cancel_round_trip():
 
 
 def test_schedule_rejects_a_bad_timestamp():
-    result = tool_schedule_message(
-        recipient="+15551234567",
-        message="later",
-        send_at="tomorrow",
+    result = asyncio.run(
+        tool_schedule_message(
+            recipient="+15551234567",
+            message="later",
+            send_at="tomorrow",
+        ),
     )
 
     assert "send_at must be an ISO 8601 timestamp" in result
 
 
 def test_schedule_rejects_empty_content():
-    result = tool_schedule_message(
-        recipient="+15551234567",
-        message="",
-        send_at="2099-01-01T00:00:00+00:00",
+    result = asyncio.run(
+        tool_schedule_message(
+            recipient="+15551234567",
+            message="",
+            send_at="2099-01-01T00:00:00+00:00",
+        ),
     )
 
     assert "Error scheduling message" in result

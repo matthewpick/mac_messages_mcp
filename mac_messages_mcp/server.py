@@ -29,6 +29,7 @@ from mac_messages_mcp.messages import (
     set_recent_contact_matches,
     wait_for_new_messages,
 )
+from mac_messages_mcp import policy
 from mac_messages_mcp.scheduler import MessageScheduler, ScheduledMessage
 from mac_messages_mcp.untrusted import (
     UNTRUSTED_OUTPUT_POLICY,
@@ -64,8 +65,43 @@ class _SendConfirmation(BaseModel):
     )
 
 
+send_limiter = policy.SendRateLimiter()
+
+
+async def _confirm_with_user(ctx: Context | None, description: str) -> str | None:
+    """Ask the human to approve a privileged action through MCP elicitation.
+
+    Returns ``None`` when approved, otherwise a message saying nothing was done.
+    A client without elicitation is refused, never silently approved.
+    """
+    if ctx is None:
+        return (
+            "Error: confirmation is required but no MCP request context is "
+            "available to ask the user. Nothing was sent."
+        )
+    try:
+        approval = await ctx.elicit(message=description, schema=_SendConfirmation)
+    except Exception as e:
+        logger.exception("Error eliciting send confirmation")
+        return (
+            "Error: this MCP client could not ask the user to confirm "
+            f"({e!s}); nothing was sent. Set "
+            f"{policy.REQUIRE_CONFIRM_ENV}=0 only if the client gates tool calls."
+        )
+    action = getattr(approval, "action", None)
+    data = getattr(approval, "data", None)
+    if action != "accept" or (
+        data is not None and getattr(data, "approve", None) is False
+    ):
+        return f"Send cancelled: the user did not approve it ({action})."
+    return None
+
+
 def _dispatch_scheduled_message(job: ScheduledMessage) -> str:
     """Send one due scheduled message through the ordinary send path."""
+    limit_error = send_limiter.acquire()
+    if limit_error:
+        return limit_error
     return send_message(
         job.recipient,
         job.message,
@@ -247,7 +283,9 @@ async def tool_send_message(
         Field(
             description=(
                 "When true, ask the human to approve this send through MCP "
-                "elicitation before anything is sent. Requires a client that "
+                "elicitation before anything is sent. The server asks anyway "
+                "unless the operator set MAC_MESSAGES_MCP_REQUIRE_CONFIRM=0, "
+                "so this flag cannot skip approval. Requires a client that "
                 "supports elicitation; without one nothing is sent."
             ),
         ),
@@ -262,12 +300,12 @@ async def tool_send_message(
     attachments always go over iMessage. Requires Automation permission for
     Messages, and the signed-in Mac must be able to send to the recipient.
 
-    With confirm=true the server asks the human to approve through MCP
-    elicitation and sends nothing unless they accept; a client that does not
-    implement elicitation is refused rather than silently approved. With the
-    default confirm=false no human confirmation happens, and a boolean tool
-    argument authored by an agent is not approval, so the MCP client must gate
-    this privileged side-effect before calling the tool. Returns a plain-text
+    The server asks the human to approve every send through MCP elicitation and
+    sends nothing unless they accept; a client that does not implement
+    elicitation is refused rather than silently approved. The operator can turn
+    this off with MAC_MESSAGES_MCP_REQUIRE_CONFIRM=0, but an agent-authored
+    confirm argument is never approval. Sends are also rate limited
+    (MAC_MESSAGES_MCP_MAX_SENDS per window). Returns a plain-text
     success or error message; it does not delete or modify existing
     conversations. Use tool_find_contact first when a name is ambiguous, and
     tool_check_imessage_availability when delivery capability is uncertain.
@@ -280,32 +318,23 @@ async def tool_send_message(
         confirm,
     )
 
-    if confirm:
-        if ctx is None:
-            return (
-                "Error: confirmation was requested but no MCP request context is "
-                "available to ask the user. Nothing was sent."
-            )
-        try:
-            approval = await ctx.elicit(
-                message=(
-                    f"{'Group' if group_chat else 'Direct'} send to {recipient}:\n\n"
-                    f"{message}"
-                ),
-                schema=_SendConfirmation,
-            )
-        except Exception as e:
-            logger.exception("Error eliciting send confirmation")
-            return (
-                "Error: this MCP client could not ask the user to confirm "
-                f"({e!s}); nothing was sent."
-            )
-        action = getattr(approval, "action", None)
-        data = getattr(approval, "data", None)
-        if action != "accept" or (
-            data is not None and getattr(data, "approve", None) is False
-        ):
-            return f"Send cancelled: the user did not approve it ({action})."
+    if confirm or policy.confirmation_required():
+        declined = await _confirm_with_user(
+            ctx,
+            f"{'Group' if group_chat else 'Direct'} send to {recipient}:\n\n"
+            f"{message}"
+            + (
+                f"\n\nAttachments: {', '.join(attachment_paths)}"
+                if attachment_paths
+                else ""
+            ),
+        )
+        if declined:
+            return declined
+
+    limit_error = send_limiter.acquire()
+    if limit_error:
+        return limit_error
 
     try:
         result = send_message(
@@ -920,8 +949,8 @@ def tool_create_contact(
     This is a privileged write: it changes the user's Contacts through
     Contacts.app automation, needs Automation permission for Contacts, and does
     not merge with an existing card, so calling it twice for the same person
-    duplicates them. The MCP client must gate this side effect; there is no
-    server-side human confirmation. Returns a plain-text result. Use
+    duplicates them. It is hidden when MAC_MESSAGES_MCP_READ_ONLY=1; otherwise
+    the MCP client must gate this side effect. Returns a plain-text result. Use
     tool_find_contact to look someone up first.
     """
     logger.info("Creating contact: %s", name)
@@ -934,7 +963,7 @@ def tool_create_contact(
 
 @mcp.tool()
 @bound_untrusted_output
-def tool_schedule_message(
+async def tool_schedule_message(
     recipient: Annotated[
         str,
         Field(description="Recipient exactly as in tool_send_message."),
@@ -964,14 +993,16 @@ def tool_schedule_message(
         list[str] | None,
         Field(description="As in tool_send_message."),
     ] = None,
+    ctx: Context = None,
 ) -> str:
     """Schedule one message to be sent later by this server process.
 
     The queue is in memory: it survives only while this MCP server process runs.
     If the client disconnects or the server restarts before send_at, the message
-    is never sent and is not restored. Scheduled sends use the same Messages
-    automation as tool_send_message and perform no human confirmation, so the
-    client must gate this tool. Use tool_list_scheduled_messages to inspect the
+    is never sent and is not restored. Scheduling asks the human to approve
+    the message through MCP elicitation (unless the operator disabled that with
+    MAC_MESSAGES_MCP_REQUIRE_CONFIRM=0); the later send does not ask again but
+    counts against the send rate limit. Use tool_list_scheduled_messages to inspect the
     queue and tool_cancel_scheduled_message to drop a job.
     """
     normalized = send_at.strip()
@@ -987,6 +1018,20 @@ def tool_schedule_message(
     _, attachment_error = _prepare_attachment_paths(attachment_paths)
     if attachment_error:
         return attachment_error
+    if policy.confirmation_required():
+        deliver = when.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+        declined = await _confirm_with_user(
+            ctx,
+            f"Schedule {'group' if group_chat else 'direct'} send to {recipient} "
+            f"at {deliver}:\n\n{message}"
+            + (
+                f"\n\nAttachments: {', '.join(attachment_paths)}"
+                if attachment_paths
+                else ""
+            ),
+        )
+        if declined:
+            return declined
     try:
         job = scheduler.schedule(
             recipient=recipient,
@@ -1102,6 +1147,19 @@ def get_contact_messages_resource(contact: str, hours: int = 24) -> str:
     See the server instructions for the untrusted-content policy.
     """
     return get_recent_messages(hours=hours, contact=contact)
+
+
+_WRITE_TOOLS = (
+    "tool_send_message",
+    "tool_schedule_message",
+    "tool_cancel_scheduled_message",
+    "tool_create_contact",
+)
+
+if policy.read_only_mode():
+    for _name in _WRITE_TOOLS:
+        mcp.remove_tool(_name)
+    logger.info("Read-only mode: removed %s", ", ".join(_WRITE_TOOLS))
 
 
 def run_server() -> None:

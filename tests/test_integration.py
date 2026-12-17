@@ -5,6 +5,7 @@ Tests all MCP tools to ensure they don't crash and handle edge cases properly.
 """
 
 import os
+from unittest.mock import patch
 
 from mac_messages_mcp.messages import (
     _check_imessage_availability,
@@ -94,17 +95,21 @@ def test_time_ranges():
 
 
 def test_sms_fallback_functionality():
-    """Test SMS/RCS fallback functions don't crash with import errors."""
-    # Test iMessage availability check
-    result = _check_imessage_availability("+15551234567")
-    assert isinstance(
-        result,
-        bool,
-    ), "iMessage availability check should return boolean"
+    """Test SMS/RCS fallback functions don't crash with import errors.
 
-    # Test SMS sending function
-    result = _send_message_sms("+15551234567", "test message")
-    assert isinstance(result, str), "SMS send should return string result"
+    Messages.app is mocked: this test must never send a real text.
+    """
+    with patch("mac_messages_mcp.messages.run_applescript", return_value="success"):
+        # Test iMessage availability check (HOME is a temp dir, so no chat.db)
+        result = _check_imessage_availability("+15551234567")
+        assert isinstance(
+            result,
+            bool,
+        ), "iMessage availability check should return boolean"
+
+        # Test SMS sending function
+        result = _send_message_sms("+15551234567", "test message")
+        assert isinstance(result, str), "SMS send should return string result"
 
 
 def test_applescript_escape_order():

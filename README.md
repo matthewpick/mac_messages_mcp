@@ -466,8 +466,18 @@ AppleScript into Messages.app. Model-facing payloads pass through
   size-limited for inline images. Filename, MIME, path, and other metadata
   text is neutralized with the same boundary; image payloads are preserved.
 - Sending is isolated in `tool_send_message`, escapes AppleScript inputs, and
-  uses a bounded execution timeout. This server does not perform human
-  confirmation; the MCP client must gate sends.
+  uses a bounded execution timeout.
+- Sends and schedules require human approval through MCP elicitation by
+  default (`MAC_MESSAGES_MCP_REQUIRE_CONFIRM=0` turns this off), sends are rate
+  limited (`MAC_MESSAGES_MCP_MAX_SENDS`, default 10 per 10 minutes), and
+  `MAC_MESSAGES_MCP_READ_ONLY=1` removes every write tool. These are set by the
+  operator, not by tool arguments. See [SECURITY.md](SECURITY.md).
+- Outgoing attachments must live in `~/Downloads`, `~/Documents`, `~/Desktop`
+  or `~/Pictures` (override with `MAC_MESSAGES_MCP_ATTACHMENT_DIRS`); hidden
+  files and symlinks that escape those folders are refused.
+- The test suite is hermetic: `tests/conftest.py` blocks real `osascript` calls
+  and points `HOME` at a temp directory, so `pytest` never sends a message or
+  reads your real Messages database.
 - Full Disk Access is broader than Messages access. Grant it only to MCP clients
   you trust and review the destination before approving a send.
 

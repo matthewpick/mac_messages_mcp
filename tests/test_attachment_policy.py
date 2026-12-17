@@ -1,5 +1,6 @@
 """Outgoing attachments are limited to an allowlist of folders. Nothing is sent."""
 
+import asyncio
 from unittest.mock import patch
 
 from mac_messages_mcp.messages import (
@@ -113,11 +114,13 @@ def test_schedule_rejects_disallowed_attachment_up_front(tmp_path, monkeypatch):
     bad.write_text("b", encoding="utf-8")
     monkeypatch.setenv(_ATTACHMENT_DIRS_ENV, str(allowed))
 
-    result = tool_schedule_message(
-        recipient="+15551234567",
-        message="hi",
-        send_at="2099-01-01T00:00:00Z",
-        attachment_paths=[str(bad)],
+    result = asyncio.run(
+        tool_schedule_message(
+            recipient="+15551234567",
+            message="hi",
+            send_at="2099-01-01T00:00:00Z",
+            attachment_paths=[str(bad)],
+        ),
     )
 
     assert "outside the allowed folders" in result
