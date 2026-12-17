@@ -20,6 +20,7 @@ from typing import Any
 from mcp.server.fastmcp import Image
 from thefuzz import fuzz
 
+from . import policy
 from .phone import (
     canonical_handle,
     contact_key,
@@ -47,8 +48,38 @@ def _connect_sqlite_readonly(path: str) -> sqlite3.Connection:
     """Open a local SQLite database without write, journal, or creation access."""
     uri = f"{Path(path).expanduser().resolve().as_uri()}?mode=ro"
     connection = sqlite3.connect(uri, uri=True)
+    if not policy.include_recently_deleted():
+        _hide_recently_deleted(connection)
     connection.execute("PRAGMA query_only = ON")
     return connection
+
+
+def _hide_recently_deleted(connection: sqlite3.Connection) -> None:
+    """Make ``message`` exclude messages the user moved to Recently Deleted.
+
+    Messages.app keeps those rows in ``chat.db`` (listed in
+    ``chat_recoverable_message_join``) for up to 30 days. A TEMP view named
+    ``message`` shadows the real table for every unqualified reference on this
+    connection, so each query and join sees only live messages without any
+    per-query change. Nothing is written to the database file. Databases
+    without the join table (macOS before 13, other databases) are left alone.
+    """
+    tables = {
+        row[0]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' "
+            "AND name IN ('message', 'chat_recoverable_message_join')",
+        )
+    }
+    if tables != {"message", "chat_recoverable_message_join"}:
+        return
+    columns = {row[1] for row in connection.execute("PRAGMA main.table_info(message)")}
+    select = "*" if "ROWID" in columns else "ROWID AS ROWID, *"
+    connection.execute(
+        f"CREATE TEMP VIEW message AS SELECT {select} FROM main.message "
+        "WHERE ROWID NOT IN "
+        "(SELECT message_id FROM main.chat_recoverable_message_join)",
+    )
 
 
 def run_applescript(script: str, timeout: float = _APPLESCRIPT_TIMEOUT_SECONDS) -> str:

@@ -31,6 +31,7 @@ Tool and resource payloads derived from Messages or Contacts are structurally ne
 | --- | --- | --- |
 | `MAC_MESSAGES_MCP_REQUIRE_CONFIRM` | on | Every send and every schedule is approved by the human through MCP elicitation. The agent-settable `confirm` argument cannot skip it. A client without elicitation is refused, not auto-approved. Set `0` only if your client already gates tool calls. |
 | `MAC_MESSAGES_MCP_MAX_SENDS` / `MAC_MESSAGES_MCP_SEND_WINDOW_SECONDS` | 10 per 600s | Sliding-window cap on sends, including scheduled sends when they fire. `MAX_SENDS=0` disables it. |
+| `MAC_MESSAGES_MCP_INCLUDE_RECENTLY_DELETED` | off | Messages in Messages.app's Recently Deleted stay in `chat.db` for up to 30 days. They are hidden from every tool (a connection-level TEMP view shadows `message`; the database file is never modified). Set `1` to see them. |
 | `MAC_MESSAGES_MCP_READ_ONLY` | off | `1` removes `tool_send_message`, `tool_schedule_message`, `tool_cancel_scheduled_message`, and `tool_create_contact` from the server entirely. |
 
 ## Outgoing attachment allowlist

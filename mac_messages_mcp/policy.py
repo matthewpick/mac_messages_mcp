@@ -10,6 +10,10 @@ cannot loosen it.
     On by default. Every send and schedule must be approved by the human
     through MCP elicitation; ``0``/``false`` turns this off for clients that
     gate tool calls themselves.
+``MAC_MESSAGES_MCP_INCLUDE_RECENTLY_DELETED``
+    Off by default. Messages in Messages.app's Recently Deleted stay in
+    ``chat.db`` for up to 30 days; they are hidden from every tool unless this
+    is ``1``/``true``.
 ``MAC_MESSAGES_MCP_MAX_SENDS`` / ``MAC_MESSAGES_MCP_SEND_WINDOW_SECONDS``
     At most this many sends per sliding window (default 10 per 600 seconds).
     ``MAX_SENDS=0`` disables the limit.
@@ -24,6 +28,7 @@ from collections import deque
 
 READ_ONLY_ENV = "MAC_MESSAGES_MCP_READ_ONLY"
 REQUIRE_CONFIRM_ENV = "MAC_MESSAGES_MCP_REQUIRE_CONFIRM"
+INCLUDE_DELETED_ENV = "MAC_MESSAGES_MCP_INCLUDE_RECENTLY_DELETED"
 MAX_SENDS_ENV = "MAC_MESSAGES_MCP_MAX_SENDS"
 SEND_WINDOW_ENV = "MAC_MESSAGES_MCP_SEND_WINDOW_SECONDS"
 
@@ -58,6 +63,11 @@ def read_only_mode() -> bool:
 def confirmation_required() -> bool:
     """Whether every send/schedule needs human approval (default: yes)."""
     return _env_flag(REQUIRE_CONFIRM_ENV, default=True)
+
+
+def include_recently_deleted() -> bool:
+    """Whether Recently Deleted messages should be visible to the tools."""
+    return _env_flag(INCLUDE_DELETED_ENV, default=False)
 
 
 class SendRateLimiter:

@@ -472,6 +472,9 @@ AppleScript into Messages.app. Model-facing payloads pass through
   limited (`MAC_MESSAGES_MCP_MAX_SENDS`, default 10 per 10 minutes), and
   `MAC_MESSAGES_MCP_READ_ONLY=1` removes every write tool. These are set by the
   operator, not by tool arguments. See [SECURITY.md](SECURITY.md).
+- Messages you deleted in Messages.app (Recently Deleted) are hidden from all
+  tools by default; set `MAC_MESSAGES_MCP_INCLUDE_RECENTLY_DELETED=1` to show
+  them.
 - Outgoing attachments must live in `~/Downloads`, `~/Documents`, `~/Desktop`
   or `~/Pictures` (override with `MAC_MESSAGES_MCP_ATTACHMENT_DIRS`); hidden
   files and symlinks that escape those folders are refused.
