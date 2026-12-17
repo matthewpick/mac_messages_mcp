@@ -13,6 +13,7 @@ from mac_messages_mcp.content import search_attachment_contents
 from mac_messages_mcp.messages import (
     _check_imessage_availability,
     _format_phone_for_messages,
+    _prepare_attachment_paths,
     check_addressbook_access,
     check_messages_db_access,
     create_contact,
@@ -982,6 +983,10 @@ def tool_schedule_message(
         return f"Error: send_at must be an ISO 8601 timestamp, got '{send_at}'."
     if when.tzinfo is None:
         when = when.astimezone()
+    # Fail now, not at send_at, if an attachment is outside the allowed folders.
+    _, attachment_error = _prepare_attachment_paths(attachment_paths)
+    if attachment_error:
+        return attachment_error
     try:
         job = scheduler.schedule(
             recipient=recipient,

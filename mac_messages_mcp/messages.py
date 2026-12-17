@@ -1242,6 +1242,47 @@ def _send_via_temp_file(
     )
 
 
+_ATTACHMENT_DIRS_ENV = "MAC_MESSAGES_MCP_ATTACHMENT_DIRS"
+_DEFAULT_ATTACHMENT_DIRS = ("Downloads", "Documents", "Desktop", "Pictures")
+
+
+def _allowed_attachment_roots() -> list[Path]:
+    """Directories outgoing attachments may live in.
+
+    ``MAC_MESSAGES_MCP_ATTACHMENT_DIRS`` (``os.pathsep``-separated) replaces the
+    default of ~/Downloads, ~/Documents, ~/Desktop and ~/Pictures. Roots are
+    resolved so a symlinked root is compared by its real location.
+    """
+    configured = os.environ.get(_ATTACHMENT_DIRS_ENV)
+    if configured is not None:
+        candidates = [Path(p) for p in configured.split(os.pathsep) if p.strip()]
+    else:
+        home = Path(os.path.expanduser("~"))
+        candidates = [home / name for name in _DEFAULT_ATTACHMENT_DIRS]
+    return [Path(os.path.expanduser(str(p))).resolve() for p in candidates]
+
+
+def _attachment_policy_error(resolved_path: Path, raw: str) -> str | None:
+    """Return an error if a resolved file is outside the attachment allowlist.
+
+    The check runs on the symlink-resolved path, so a link inside an allowed
+    folder that points at ~/.ssh or similar is refused. Hidden files and
+    folders below an allowed root are refused as well.
+    """
+    for root in _allowed_attachment_roots():
+        try:
+            relative = resolved_path.relative_to(root)
+        except ValueError:
+            continue
+        if any(part.startswith(".") for part in relative.parts):
+            return f"Error: attachment is a hidden file or in a hidden folder: {raw}"
+        return None
+    return (
+        f"Error: attachment is outside the allowed folders: {raw}. "
+        f"Set {_ATTACHMENT_DIRS_ENV} to change them."
+    )
+
+
 def _prepare_attachment_paths(
     attachment_paths: Sequence[str] | None,
 ) -> tuple[list[str], str | None]:
@@ -1249,6 +1290,9 @@ def _prepare_attachment_paths(
 
     Returns ``(paths, error)``. Every path is checked before the first byte is
     sent, so an invalid path cannot leave a partially-delivered message behind.
+    Files must resolve inside an allowed folder (see
+    ``_allowed_attachment_roots``) so a prompt-injected request cannot send
+    credentials or other private files.
     """
     if not attachment_paths:
         return [], None
@@ -1261,6 +1305,9 @@ def _prepare_attachment_paths(
             return [], f"Error: attachment not found: {raw}"
         if not resolved_path.is_file():
             return [], f"Error: attachment is not a regular file: {raw}"
+        policy_error = _attachment_policy_error(resolved_path, str(raw))
+        if policy_error is not None:
+            return [], policy_error
         resolved.append(str(resolved_path))
     return resolved, None
 

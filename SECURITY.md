@@ -27,6 +27,10 @@ Tool and resource payloads derived from Messages or Contacts are structurally ne
 
 `tool_send_message` is a privileged side-effect. This server does not implement client-mediated human approval (the locked `mcp` 1.3.0 FastMCP API has no elicitation/`ctx.elicit` support, and a `confirm=True` argument would be agent-settable). MCP clients must gate sends themselves.
 
+## Outgoing attachment allowlist
+
+`attachment_paths` on `tool_send_message` and `tool_schedule_message` only accepts files that resolve (after following symlinks) inside `~/Downloads`, `~/Documents`, `~/Desktop`, or `~/Pictures`. Hidden files and files in hidden folders are refused. This limits what a prompt-injected request can exfiltrate. Set `MAC_MESSAGES_MCP_ATTACHMENT_DIRS` to an `os.pathsep`-separated list of folders (`:` on macOS) to replace the defaults.
+
 ## Scorecard checks that cannot be set from this tree
 
 These OpenSSF Scorecard rows are GitHub organization/repository settings or an external badge. Files in this repository cannot enable them, and CI must not fake the badge or protection:
